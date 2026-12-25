@@ -1,0 +1,18 @@
+{
+  "name": "Scenez",
+  "manufacturer": "GreasyCratez",
+  "version": "0.1.0",
+  "kind": "instrument",
+  "uid": "Scnz",
+  "numInputs": 0,
+  "numOutputs": 2,
+  "category": "Synth",
+  "author": "GreasyCratez",
+  "license": "MIT",
+  "file32": "VST/scenez-arm32.so",
+  "file64": "VST/scenez-arm64.so",
+  "url": "https://greasy.wtf",
+  "description": "Mood soundscape synth. Pick one of 16 moods and a key and it writes the chord progression, voice-leads it and plays a landscape of five layers: pad, bass, air, place and shimmer. Hold a key to play a scene, loop it or let it evolve, find it again by its seed, tap a chord on the film strip to jump there. White keys can play the mood's chords, and the upper keys play a melody that always fits.",
+  "sdk-version": "1.2",
+  "format": "vst2"
+}

@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "id": "scenez",
+  "kind": "instrument",
+  "style": "polysynth",
+  "family": "Synth",
+  "tags": ["ambient", "chords", "generative", "pads", "drone", "granular", "polyphonic"],
+  "clap": ["instrument", "synthesizer", "stereo"],
+  "vst3": "Instrument|Synth"
+}

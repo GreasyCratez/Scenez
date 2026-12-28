@@ -4,7 +4,7 @@
 // Signal flow:
 //   keys / transport -> a beat clock (chord changes fall on the exact sample) -> src/sz_moods.h: the progression of the mood,
 //   voice-led -> five layers (src/sz_voice.h): Pad, Bass, Air, Place (bells, drones, grains of the pad), Shimmer, and the
-//   Melody under your right hand -> each layer through two slow motion filters -> mix type -> src/sz_space.h: drive, wow,
+//   Melody under your right hand (its own six sounds, or one of the 36 of More Melody, src/sz_more.h) -> each layer through two slow motion filters -> mix type -> src/sz_space.h: drive, wow,
 //   chorus, echo, hall with an octave shimmer, low cut, width -> Smooth -> volume -> a soft guard.
 //
 // Parameters (list, order and ids live in tools/panel.py, which writes src/sz_params.h; never reorder them):
@@ -16,7 +16,8 @@
 #include "sz_space.h"
 #include "sz_bank.h"
 #include "sz_gains.h"
-#include "gc_preset_report.h"
+#include "sz_more.h"
+#include "gc_old_state.h"
 
 #include <atomic>
 #include <memory>
@@ -64,7 +65,7 @@ class Scenez : public mpc::Plugin {
     struct Engine {
         Waves waves;
         Planner plan, show;                                            // what plays, and what the film strip shows
-        Synth<14> pad; Synth<3> bass; Synth<8> melody;
+        Synth<14> pad; Synth<3> bass; Synth<8> melody; Plucks<8> strings;
         Air air; Place place; Pings<14> shim;
         Space space;
         Motion motion[5];
@@ -101,7 +102,7 @@ class Scenez : public mpc::Plugin {
     float airLev = 0, smoothL[2] = {}, smoothR[2] = {}, smoothK = 1, melEcho = 0, pulseNow = 0;
     int melW = 0;
     int liveClock = 0, quiet = 88200, nextShow = 0;
-    int want[Count - kLive0] = {}, shown[Count - kLive0] = {};
+    int want[kLiveEnd - kLive0] = {}, shown[kLiveEnd - kLive0] = {};
     long showKey = -1;
     PlanSet showSet;
 
@@ -111,7 +112,7 @@ class Scenez : public mpc::Plugin {
         i.vendor = "GreasyCratez";
         i.isInstrument = true;
         i.uniqueId = MPC_FOURCC('S', 'c', 'n', 'z');     // == "uid" in plugin.json
-        i.version = 1000;                               // 0.1.0 = X*10000 + Y*1000 + Z*10
+        i.version = 2000;                               // 0.2.0 = X*10000 + Y*1000 + Z*10
         i.numInputs = 0;
         i.numOutputs = 2;
         i.tailSamples = 882000;
@@ -143,6 +144,7 @@ class Scenez : public mpc::Plugin {
         const int snap = pick(p[ksnap], 3);
         const int key = keyNow(p);
         int note = n;
+        const int extra = pick(p[kmore], kMoreSounds + 1) - 1;          // -1: Melody Sound plays
         const Mood& m = moodDef(pick(p[kmood], kMoods));
         if (snap == 0) note = snapToSet(n, m.scale, key);
         else if (snap == 1) {
@@ -152,25 +154,41 @@ class Scenez : public mpc::Plugin {
         }
         note += 12 * whole(p[kmoct]);
         note = std::min(108, std::max(24, note));
-        e_->melody.releaseNote(ID_MELODY + n, melSnap[n]);
+        if (extra >= 0 && moreSounds()[extra].maker == M_KIT) note = n;  // a drum stays on its key
+        letMelody(n);
         melSnap[n] = note;
         const float v = 1.0f - p[kvelsense] * 0.01f * (1.0f - vel);
         const float glide = p[kmglide] * 0.001f;
+        if (extra >= 0) {
+            const More& s = moreSounds()[extra];
+            const float pan = clampf((float(note) - 72.0f) / 30.0f, -0.6f, 0.6f), from = glide > 0 && lastMel >= 0 ? lastMel - float(note) : 0.0f;
+            if (s.maker == M_PLUCK) e_->strings.start(note, v, pan, s.p, ID_MELODY + n, from, glide, sr);
+            else if (s.maker == M_SYNTH) e_->melody.start(note, v, pan, s.s, ID_MELODY + n, 0, from, glide, sr);
+            else {                                                      // the kit: twelve drums, spread a little from left to right
+                const Drum& d = kitDrum(n % 12);
+                melSnap[n] = int(d.note);
+                e_->melody.start(int(d.note), v, float(n % 12 - 6) * 0.06f, d.s, ID_MELODY + n);
+                return;
+            }
+            lastMel = float(note);
+            return;
+        }
         e_->melody.start(note, v, clampf((float(note) - 72.0f) / 30.0f, -0.6f, 0.6f), melodySounds()[pick(p[kmsound], kMelodySounds)], ID_MELODY + n, 0,
                          glide > 0 && lastMel >= 0 ? lastMel - float(note) : 0.0f, glide, sr);
         lastMel = float(note);
     }
+    void letMelody(int n) { e_->melody.releaseNote(ID_MELODY + n, melSnap[n]); e_->strings.release(ID_MELODY + n, melSnap[n]); }
     void noteOff(int n) {
         if (!down[n]) return;
         down[n] = 0;
         if (pedal) { sus[n] = 1; return; }
-        e_->melody.releaseNote(ID_MELODY + n, melSnap[n]);
+        letMelody(n);
     }
     void pedalSet(bool on) {
         pedal = on;
-        if (!on) for (int n = 0; n < 128; n++) if (sus[n]) { sus[n] = 0; if (!down[n]) e_->melody.releaseNote(ID_MELODY + n, melSnap[n]); }
+        if (!on) for (int n = 0; n < 128; n++) if (sus[n]) { sus[n] = 0; if (!down[n]) letMelody(n); }
     }
-    void keysOff() { std::memset(down, 0, sizeof down); std::memset(sus, 0, sizeof sus); pedal = false; latched = false; latchKey = latchRoot = -1; e_->melody.releaseAll(); }
+    void keysOff() { std::memset(down, 0, sizeof down); std::memset(sus, 0, sizeof sus); pedal = false; latched = false; latchKey = latchRoot = -1; e_->melody.releaseAll(); e_->strings.releaseAll(); }
     void midi(const mpc::MidiEvent& e, const float* p) {
         if (e.isNoteOn()) { noteOn(e.note() & 127, float(e.velocity()) / 127.0f, p); return; }
         if (e.isNoteOff()) { noteOff(e.note() & 127); return; }
@@ -417,13 +435,16 @@ class Scenez : public mpc::Plugin {
             float a[TICK] = {}, b[TICK] = {};
             SynthSet s; s.attack = p[kmattack]; s.release = p[kmrelease]; s.drift = drift * 0.4f;
             E.melody.render(E.waves, s, bend, wd == 0 ? wheelS : 0.0f, a, b, n, sr, false);
+            E.strings.render(p[kmattack], p[kmrelease], s.drift, bend, wd == 0 ? wheelS : 0.0f, a, b, n, sr);
+            const int extra = pick(p[kmore], kMoreSounds + 1) - 1;
+            const float trimTo = extra >= 0 ? kMoreTrim[extra] : kTrim[5][pick(p[kmsound], 12)];
             const float lv = p[kmlevel] * 0.01f, send = p[kmecho] * 0.01f;
             const int delay = std::min((1 << 17) - 8, std::max(64, int(0.75f * 60.0f / bpm * sr)));
             for (int i = 0; i < n; i++) {
                 melEcho += 0.001f * (send - melEcho);
                 const int rd = (melW - delay) & ((1 << 17) - 1);
                 const float el = E.mel[0][size_t(rd)], er = E.mel[1][size_t(rd)];
-                melTrim += 0.001f * (kTrim[5][pick(p[kmsound], 12)] - melTrim);
+                melTrim += 0.001f * (trimTo - melTrim);
                 const float x = a[i] * lv * lv * 2.6f * melTrim, y = b[i] * lv * lv * 2.6f * melTrim;
                 E.mel[0][size_t(melW)] = (x + y) * 0.5f * melEcho + er * 0.55f;
                 E.mel[1][size_t(melW)] = el * 0.55f;
@@ -487,13 +508,13 @@ class Scenez : public mpc::Plugin {
             want[kgpad - kLive0 + k] = g;
         }
         int sent = 0;
-        for (int i = 0; i < Count - kLive0 && sent < 6; i++) {
-            const int j = (nextShow + i) % (Count - kLive0);
+        for (int i = 0; i < kLiveEnd - kLive0 && sent < 6; i++) {
+            const int j = (nextShow + i) % (kLiveEnd - kLive0);
             if (want[j] == shown[j]) continue;
             shown[j] = want[j];
             set(kLive0 + j, float(want[j]));
             notifyHostParameterChanged(kLive0 + j);
-            if (++sent == 6) nextShow = (j + 1) % (Count - kLive0);
+            if (++sent == 6) nextShow = (j + 1) % (kLiveEnd - kLive0);
         }
     }
 
@@ -538,13 +559,13 @@ class Scenez : public mpc::Plugin {
         std::vector<float> seed(Count);
         for (int j = 0; j < Count; j++) {
             auto d = descriptor(j);
-            if (j >= kTouch0) d.automatable = false;
+            if (j >= kTouch0 && j < kLiveEnd) d.automatable = false;
             addParam(d);
             seed[size_t(j)] = d.def;
         }
         std::vector<float> fresh = seed;                       // the film strip is filled before any audio runs
         fillScreen(fresh);
-        for (int j = kLive0; j < Count; j++) set(j, fresh[size_t(j)]);
+        for (int j = kLive0; j < kLiveEnd; j++) set(j, fresh[size_t(j)]);
         for (const auto& program : factoryBank) {
             std::vector<float> v = seed;
             for (int j = 0; j < program.count; j++) v[size_t(program.values[j].id)] = program.values[j].value;
@@ -560,7 +581,7 @@ class Scenez : public mpc::Plugin {
         const int n = whole(value);
         if (index >= kframe1 && index < kframe1 + 8) { out = nameOf(n); return true; }
         if (index == kbank) { std::snprintf(b, sizeof b, "%d - %d", n + 1, n + 8); out = b; return true; }
-        if (index == know || (index >= kgpad && index < Count) || (index >= kTouch0 && index < kLive0 && index != kjump)) { out.clear(); return true; }
+        if (index == know || (index >= kgpad && index < kLiveEnd) || (index >= kTouch0 && index < kLive0 && index != kjump)) { out.clear(); return true; }
         switch (index) {
             case kvariation: std::snprintf(b, sizeof b, "%d of 7", n); out = b; return true;
             case kcomplexity: std::snprintf(b, sizeof b, "%d Notes", n); out = b; return true;
@@ -584,7 +605,7 @@ class Scenez : public mpc::Plugin {
     void clearAll(float rate) {
         sr = rate;
         Engine& E = *e_;
-        E.pad.clear(11); E.bass.clear(12); E.melody.clear(13); E.air.clear(14); E.place.clear(15); E.shim.clear();
+        E.pad.clear(11); E.bass.clear(12); E.melody.clear(13); E.strings.clear(16); E.air.clear(14); E.place.clear(15); E.shim.clear();
         E.space.prepare(sr);
         for (auto& m : E.motion) m.clear();
         std::fill(E.mel[0].begin(), E.mel[0].end(), 0.0f); std::fill(E.mel[1].begin(), E.mel[1].end(), 0.0f);
@@ -596,8 +617,8 @@ class Scenez : public mpc::Plugin {
 
     void process(mpc::ProcessContext& ctx) override {
         if (ctx.numOutputs < 1) return;
-        float p[kLive0];
-        for (int j = 0; j < kLive0; j++) { const float x = get(j); p[j] = std::isfinite(x) ? x : param(j).def; }
+        float p[Count];
+        for (int j = 0; j < Count; j++) { const float x = get(j); p[j] = std::isfinite(x) ? x : param(j).def; }
         const float rate = ctx.sampleRate >= 16000 && ctx.sampleRate <= 192000 ? float(ctx.sampleRate) : 44100.0f;
         const bool h = hard.exchange(false, std::memory_order_acq_rel) || sr != rate;
         if (h) clearAll(rate);
@@ -697,4 +718,4 @@ template <> AEffect* PresetReporting<Scenez>::create(audioMasterCallback host) {
     return e;
 }
 }  // namespace gc
-GC_PLUGIN_ENTRY(Scenez)
+GC_PLUGIN_ENTRY_KEEPING(Scenez)

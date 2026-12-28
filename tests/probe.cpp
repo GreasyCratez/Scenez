@@ -3,9 +3,11 @@
 // bit. timing: chords fall on the beat, through tempo changes and jumps. play: the four key modes and the screen keys.
 // bank: every program's loudness and peak (build/levels.txt for tools/bank.py --level). speed: CPU. demos: WAVs.
 #define GC_PLUGIN_ENTRY(X)
+#define GC_PLUGIN_ENTRY_KEEPING(X)
 #include "../src/Scenez.cpp"
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <cstdio>
 #include <cstdlib>
 #ifdef _WIN32
@@ -234,22 +236,22 @@ static void play() {
 // ---- loudness -------------------------------------------------------------------------------------------------------------------
 // Pad, Bass and Air are steady: their measure is the mean RMS. Place, Shimmer and Melody are made of events: theirs is the
 // loudest moment (the loudest 400 ms). Always dry, in program 0, at program 0's knob for that layer.
-static const char* kLayer[6] = {"pad", "bass", "air", "place", "shimmer", "melody"};
-static const int kSel[6] = {kpsound, kbsound, kasound, krsound, kssound, kmsound}, kLev[6] = {kpad, kbass, kair, kplace, kshimmer, kmlevel};
-static const int kSounds[6] = {12, 12, 12, 12, 12, kMelodySounds};
+static const char* kLayer[7] = {"pad", "bass", "air", "place", "shimmer", "melody", "more"};
+static const int kSel[7] = {kpsound, kbsound, kasound, krsound, kssound, kmsound, kmore}, kLev[7] = {kpad, kbass, kair, kplace, kshimmer, kmlevel, kmlevel};
+static const int kSounds[7] = {12, 12, 12, 12, 12, kMelodySounds, kMoreSounds};
 static bool eventful(int k) { return k >= 3; }
 static bool elsewhereScene = false;                                                  // another mood, key and tone
 static double layerDb(int k, int sound, int knob = -1, double* peak = nullptr) {       // sound < 0: program 0's own
     fresh(0);
     const float at = knob >= 0 ? float(knob) : plugin->get(kLev[k]);
-    dry(); setp(kmlevel, k == 5 ? at : 0); if (k < 5) setp(kLev[k], at);
-    if (sound >= 0) setp(kSel[k], float(sound));
+    dry(); setp(kmlevel, k >= 5 ? at : 0); if (k < 5) setp(kLev[k], at);
+    if (sound >= 0) setp(kSel[k], float(k == 6 ? sound + 1 : sound));
     if (elsewhereScene) { setp(kmood, 7); setp(kbright, 75); setp(kseed, 401); }
     setp(kduration, 0); on(elsewhereScene ? 55 : 48); run(3);
-    if (k == 5) on(72);
+    if (k >= 5) on(72);
     const int win = int(0.4 * rate);
     double sum = 0, w = 0, top = 0; long n = 0; int in = 0;
-    for (int b = 0; b < int((k == 5 ? 2.0 : 24.0) * rate); b += 128) {
+    for (int b = 0; b < int((k >= 5 ? 2.0 : 24.0) * rate); b += 128) {
         block(128);
         for (int i = 0; i < 128; i++) {
             const double e = 0.5 * (double(L[i]) * L[i] + double(R[i]) * R[i]);
@@ -273,7 +275,7 @@ static void layers() {
         check(ref[0] - ref[k] >= lo[k] && ref[0] - ref[k] <= hi[k], "a layer is out of its place under the pad (program 0)");
         check(full - ref[0] >= -3.0, "a level knob at 100 does not bring its layer forward");
     }
-    for (int k = 0; k < 6; k++) {
+    for (int k = 0; k < 7; k++) {
         double least = 99, most = -99;
         std::printf("  %-8s", kLayer[k]);
         for (int s = 0; s < kSounds[k]; s++) {
@@ -289,7 +291,7 @@ static void layers() {
 // the trims were measured in one scene: they must hold in another
 static void elsewhere() {
     elsewhereScene = true;
-    for (int k = 0; k < 6; k++) {
+    for (int k = 0; k < 7; k++) {
         double least = 99, most = -99;
         for (int s = 0; s < kSounds[k]; s++) { const double db = layerDb(k, s); least = std::min(least, db); most = std::max(most, db); }
         std::printf("elsewhere (Sad, G, bright 75): %-8s spread %.1f dB\n", kLayer[k], most - least);
@@ -321,6 +323,80 @@ static void gains() {
     std::fclose(f);
 }
 
+// writes only the trims of More Melody: every one as loud as Melody Sound is on average; the released trims stay as they are
+static void moregains() {
+    double target = 0; for (int s = 0; s < kMelodySounds; s++) target += layerDb(5, s) / kMelodySounds;
+    std::vector<double> t(kMoreSounds); double worst = 0;
+    for (int s = 0; s < kMoreSounds; s++) {
+        double peak = 0, db = layerDb(6, s, -1, &peak); elsewhereScene = true; db = 0.5 * (db + layerDb(6, s)); elsewhereScene = false;
+        double step = target - db; step = std::min(step, 20 * std::log10(0.55 / std::max(peak, 1e-3)));       // drums are short: their peak is the limit
+        std::printf("  %-15s %6.1f dB  peak %.2f  step %+.1f\n", moreSounds()[s].name, db, peak, step);
+        worst = std::max(worst, std::fabs(step)); t[size_t(s)] = kMoreTrim[s] * std::pow(10.0, step / 20);
+    }
+    std::ifstream in("src/sz_gains.h"); std::string text((std::istreambuf_iterator<char>(in)), {}); in.close();
+    text.resize(text.find("static const float kMoreTrim"));
+    std::ofstream o("src/sz_gains.h"); o << text << "static const float kMoreTrim[36] = {";
+    for (int s = 0; s < kMoreSounds; s++) { char b[24]; std::snprintf(b, sizeof b, "%s%.4ff", s ? ", " : "", std::min(60.0, t[size_t(s)])); o << b; }
+    o << "};\n}\n";
+    std::printf("moregains: target %.1f dB, largest step %.1f dB\n", target, worst);
+}
+
+// More Melody, sound by sound: the list agrees with the panel, it is in tune over five octaves, it lets go, it repeats cleanly
+static double heardHz(const std::vector<float>& x, double around) {        // the strongest pitch within a semitone and a half
+    double best = 0, at = 0;
+    for (double c = -150; c <= 150; c += 2) {
+        const double w = 2 * 3.14159265358979 * around * std::pow(2, c / 1200) / rate; double re = 0, im = 0;
+        for (size_t i = 0; i < x.size(); i++) { const double h = 0.5 - 0.5 * std::cos(6.28318530718 * double(i) / double(x.size())); re += h * x[i] * std::cos(w * double(i)); im += h * x[i] * std::sin(w * double(i)); }
+        if (re * re + im * im > best) { best = re * re + im * im; at = c; }
+    }
+    return at;
+}
+static void moresounds() {
+    const auto choices = descriptor(kmore).choices;
+    check(int(choices.size()) == kMoreSounds + 1 && choices[0] == "Off", "More Melody: the panel's list is as long as the engine's");
+    auto alone = [](int s) { fresh(0); dry(); setp(kmlevel, 100); setp(kmecho, 0); setp(kkeys, 0); setp(kmrelease, 0.3f); setp(ksnap, 2); setp(kvelsense, 0); for (int k = 0; k < 5; k++) setp(kLev[k], 0); setp(kmore, float(s + 1)); };
+    for (int s = 0; s < kMoreSounds; s++) {
+        const More& m = moreSounds()[s];
+        check(choices[size_t(s + 1)] == m.name, "More Melody: the panel and the engine name the same sounds");
+        std::printf("  %-15s", m.name);
+        if (m.maker != M_KIT) for (int n : {48, 60, 72, 84, 96}) {
+            alone(s); on(n, 100); run(m.s.drop > 0 ? 0.12 : 0.05);
+            tape.clear(); record = true; run(0.35); record = false;
+            std::vector<float> x; for (size_t i = 0; i + 1 < tape.size(); i += 2) x.push_back(tape[i] + tape[i + 1]);
+            const double hz = 440 * std::pow(2, (n - 69 + m.s.shift) / 12.0); double top = 0; for (float v : x) top = std::max(top, double(std::fabs(v)));
+            const double c = heardHz(x, hz);
+            std::printf(" %+4.0f", c); if (top < 1e-3) std::printf("(quiet)");
+            const bool many = m.s.uni > 1 || m.p.two > 0;                       // two or more strings beat: a third of a second cannot tell their middle closer
+            if (top >= 1e-3 && hz > 60) check(std::fabs(c) <= (many ? 20 : 5), "More Melody: in tune");
+        }
+        // twelve keys at once, struck again and again, then let go: bounded, and silent afterwards
+        alone(s); float high = 0;
+        for (int r = 0; r < 12; r++) { for (int n = 0; n < 12; n++) { block(64, {E::noteOn(0, 60 + (n * 5 + r) % 36, 127)}); for (int i = 0; i < 64; i++) high = std::max(high, std::fabs(L[i])); } run(0.05); }
+        for (int n = 36; n < 100; n++) off(n);
+        run(3.5); float left = 0; for (int i = 0; i < 128; i++) left = std::max(left, std::fabs(L[i]));
+        std::printf("   crowd %.2f, after 3.5 s %.5f\n", high, left);
+        check(left < 2e-3f, "More Melody: lets go");
+    }
+    double c = 0; const char* who = "";
+    for (int s = 0; s < kMoreSounds; s++) { alone(s); for (int n = 0; n < 8; n++) on(60 + 3 * n, 110); rendered = 0; const double t0 = cpuNow(); run(4); const double v = 100 * (cpuNow() - t0) / (double(rendered) / rate); if (v > c) { c = v; who = moreSounds()[s].name; } }
+    std::printf("more: eight keys, the dearest sound is %s: %.2f %% of one core with the space running\n", who, c);
+    check(c < 6, "More Melody: CPU");
+}
+static void morewavs() {                                                 // one file: every sound plays the same little tune
+    std::filesystem::create_directories("build/demos");
+    for (int part = 0; part < 4; part++) {
+        tape.clear();
+        for (int s = part * 9; s < part * 9 + 9; s++) {
+            fresh(0); setp(kmore, float(s + 1)); setp(kmecho, 12); setp(kmlevel, 85); setp(kpad, 38); setp(kshimmer, 0); setp(kplace, 0); setp(kair, 0);
+            record = true; on(48, 90); run(0.6);
+            static const int tune[6] = {72, 76, 79, 84, 81, 79};
+            for (int i = 0; i < 6; i++) { const int n = moreSounds()[s].maker == M_KIT ? std::vector<int>{72, 78, 74, 78, 72, 74}[size_t(i)] : tune[i]; on(n, 70 + 9 * i); run(i == 5 ? 1.0 : 0.36); off(n); }
+            off(48); run(0.4); record = false;
+        }
+        char path[64]; std::snprintf(path, sizeof path, "build/demos/more-%d.wav", part + 1); wav(path);
+    }
+}
+
 static void clicks() {
     // the second difference shows a step; compare the samples round chord changes with the rest of the same render
     for (int sound : {0, 2, 6, 11}) {
@@ -343,7 +419,7 @@ static void stress() {
     for (double sr : {44100.0, 48000.0, 96000.0}) {
         rate = sr; fresh(0); hostBpm = 120; playing = true;
         for (int i = 0; i < 500; i++) {
-            for (int k = 0; k < 6; k++) plugin->setNormalised(g.below(kLive0), g.uni() < 0.2f ? float(g.below(2)) : g.uni());
+            for (int k = 0; k < 6; k++) plugin->setNormalised(g.below(7) ? g.below(kLive0) : int(kmore), g.uni() < 0.2f ? float(g.below(2)) : g.uni());
             if (g.uni() < 0.05f) playing = !playing;
             if (g.uni() < 0.05f) ppq = g.uni() * 200.0f;
             if (g.uni() < 0.03f) hostBpm = 40 + g.uni() * 200;
@@ -439,7 +515,8 @@ static void knobs() {
         got.swap(tape); return got;
     };
     int bad = 0, tried = 0;
-    for (int id = 0; id < kTouch0; id++) {
+    for (int at = 0; at <= kTouch0; at++) {
+        const int id = at < kTouch0 ? at : int(kmore);
         const auto a = take(id, 0.0f), b = take(id, 1.0f), c = take(id, 0.5f);
         auto differ = [](const std::vector<float>& x, const std::vector<float>& y) { double d = 0, e = 1e-12; for (size_t i = 0; i < std::min(x.size(), y.size()); i++) { d += double(x[i] - y[i]) * (x[i] - y[i]); e += double(x[i]) * x[i] + double(y[i]) * y[i]; } return 10 * std::log10(d / e + 1e-15); };
         const double best = std::max({differ(a, b), differ(a, c), differ(c, b)});
@@ -464,8 +541,8 @@ static void show() {
 
 int main(int argc, char** argv) {
     const struct { const char* name; void (*fn)(); } tests[] = { {"rules", rules}, {"seed", seedTest}, {"timing", timing}, {"play", play}, {"layers", layers},
-        {"clicks", clicks}, {"stress", stress}, {"bank", bank}, {"gains", gains}, {"elsewhere", elsewhere}, {"speed", speed}, {"demos", demos}, {"knobs", knobs}, {"show", show} };
-    for (auto& t : tests) if ((argc < 2 && t.fn != gains) || (argc > 1 && !std::strcmp(argv[1], t.name))) t.fn();
+        {"clicks", clicks}, {"stress", stress}, {"bank", bank}, {"gains", gains}, {"moregains", moregains}, {"more", moresounds}, {"morewavs", morewavs}, {"elsewhere", elsewhere}, {"speed", speed}, {"demos", demos}, {"knobs", knobs}, {"show", show} };
+    for (auto& t : tests) if ((argc < 2 && t.fn != gains && t.fn != moregains) || (argc > 1 && !std::strcmp(argv[1], t.name))) t.fn();
     if (!fails) std::printf("all checks passed\n");
     return fails ? 1 : 0;
 }

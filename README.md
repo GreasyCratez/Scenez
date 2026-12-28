@@ -1,4 +1,4 @@
-# GreasyCratez Scenez 0.1.0
+# GreasyCratez Scenez 0.2.0
 
 ![Scenez](docs/screenshots/scenez.png)
 
@@ -21,7 +21,8 @@ Our own harmony, sounds, look and code.
 - The sounds of a layer are level with each other: spread 0.2 to 2.5 dB (Pad, Bass, Air by mean; Place, Shimmer, Melody by
   their loudest 400 ms; dry, in two scenes). In program 1, Bass sits 5 dB under Pad, Air and Place 12, Shimmer 14.
 - CPU on the PC: 2.2 % of one core on average, 2.9 % in the heaviest program. The MPC is several times slower.
-- With keys, melody and controllers played, all 90 sound controls change what is heard (`build/probe knobs`).
+- More Sounds: 36 sounds, level within 2.3 dB, in tune over five octaves; eight keys at once take up to 3.5 % of one core.
+- With keys, melody and controllers played, all 91 sound controls change what is heard (`build/probe knobs`).
 - Validator, host simulator, preset report, logo check and UI preview clean; native, arm32 and arm64 builds.
 - Does not run on the MPC Sample (that one takes effects only).
 
@@ -29,9 +30,11 @@ Our own harmony, sounds, look and code.
 
 1. **Hold a key.** Program 1, First Light, starts at once. Keys below middle C (C3 on the MPC) choose the root; let go and it fades.
 2. **Play from middle C up** for a melody; it is moved onto the notes of the mood.
-3. **Turn MOOD** (first Q-Link). The sky changes and so does the harmony.
-4. **NEW SCENE** writes another progression. **SHUFFLE** picks other sounds; the padlocks keep a layer as it is.
-5. **Touch a frame** on the film strip to jump to that chord.
+3. **Want another melody sound?** On page KEYS turn **MORE SOUNDS**: pianos, organ, leads, brass, harp, guitars, koto, mallets, bells,
+   strings, woodwinds, drums. At **Off**, SOUND above it chooses, as before.
+4. **Turn MOOD** (first Q-Link). The sky changes and so does the harmony.
+5. **NEW SCENE** writes another progression. **SHUFFLE** picks other sounds; the padlocks keep a layer as it is.
+6. **Touch a frame** on the film strip to jump to that chord.
 
 Keys (page KEYS): **Auto** runs with the transport, **Hold** plays while a key is down, **Chord** makes each white key a chord of
 the mood and the low keys (C1 upwards, meant for pads 1-16) the chords of the scene, **Free** starts and stops on a key press.
@@ -45,7 +48,7 @@ the mood and the low keys (C1 upwards, meant for pads 1-16) the chords of the sc
 | 3 | MOTION | filter speeds and sweeps, shimmer, breathing |
 | 4 | CHORDS | how the progression is written, voiced and played, the bass line |
 | 5 | SPACE | mix type, echo, hall, output |
-| 6 | KEYS | key mode, melody, hands |
+| 6 | KEYS | key mode, melody and More Sounds, shape, hands and echo |
 
 ## Install
 
@@ -72,6 +75,7 @@ All GreasyCratez plugins: [greasy.wtf/cratez](https://greasy.wtf/cratez).
 
 ## Changes
 
+- 0.2.0: More Sounds, 36 new melody sounds on page KEYS, off by default. Saved projects do not change.
 - 0.1.0: first public release.
 
 ## Licence

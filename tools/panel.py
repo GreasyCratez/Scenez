@@ -6,13 +6,13 @@ column each parameter is on, and src/sz_params.h for the engine. tools/make_skin
 import json
 import pathlib
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 UID = "Scnz"
 DESCRIPTION = (
     "Mood soundscape synth. Pick one of 16 moods and a key and it writes the chord progression, voice-leads it and plays a "
     "landscape of five layers: pad, bass, air, place and shimmer. Hold a key to play a scene, loop it or let it evolve, "
     "find it again by its seed, tap a chord on the film strip to jump there. White keys can play the mood's chords, and "
-    "the upper keys play a melody that always fits."
+    "the upper keys play a melody that always fits, on 42 sounds from piano and harp to guitars and drums."
 )
 root = pathlib.Path(__file__).resolve().parents[1]
 
@@ -32,6 +32,13 @@ PLACES = ["Far Bells", "Temple Bowls", "Low Drone", "Fifth Drone", "Grain Cloud"
 SHIMMERS = ["Glass Pings", "Music Box", "Starlight", "Water Drops", "High Bells", "Harmonics", "Soft Marimba", "Crystal",
             "Chime Cascade", "Rising Arp", "Breath Notes", "Bow Sparks"]
 MELODIES = ["Felt Keys", "Glass Bell", "Breath Flute", "Bowed Solo", "Soft Voice", "Music Box"]
+# 0.2.0. A list of its own: a released list may never grow. "Off" = Melody Sound plays, as before. The same order as src/sz_more.h.
+MORE = ["Off", "Grand Piano", "Old Upright", "Electric Piano", "Bell Piano", "Harpsichord", "Church Organ",
+        "Saw Lead", "Square Lead", "Soft Lead", "Synth Pluck", "Synth Brass", "Whistle",
+        "Harp", "Nylon Guitar", "Steel Guitar", "Clean Electric", "Driven Guitar", "Koto",
+        "Xylophone", "Marimba", "Vibraphone", "Glockenspiel", "Tubular Bells", "Steel Drum",
+        "Thumb Piano", "Violin", "String Section", "Low Cello", "Pizzicato", "Clarinet",
+        "Oboe", "Pan Flute", "Tom Drums", "Hand Drums", "Kettle Drum", "Drum Kit"]
 SPEEDS = ["1/2 Bar", "1 Bar", "2 Bars", "4 Bars", "8 Bars", "16 Bars", "32 Bars"]
 RATES = ["Rare", "Sparse", "Calm", "Steady", "Busy", "Shower"]
 PHRASES = ["2 Chords", "4 Chords", "8 Chords"]
@@ -197,18 +204,22 @@ add("split", "Split", 60, 48, 84, "", "int")
 choice("snap", "Snap", SNAPS)
 col("MELODY")
 choice("msound", "Melody Sound", MELODIES)
+ref("more")
 add("mlevel", "Melody Level", 70)
 add("moct", "Melody Octave", 0, -2, 2, "", "int")
+# Melody Echo: its place in the list is permanent; on the panel it is in the last column
+slots = []
 add("mecho", "Melody Echo", 35)
 col("SHAPE")
 add("mattack", "Melody Attack", 0.005, 0.003, 4.0, "s", "log", dec=2)
 add("mrelease", "Melody Release", 1.2, 0.03, 10.0, "s", "log", dec=2)
 add("mglide", "Melody Glide", 0, 0, 1000, "ms")
 add("velsense", "Velocity", 60)
-col("HANDS")
+col("HANDS & ECHO")
 add("bend", "Bend Range", 2, 0, 12, "st", "int")
 choice("wheel", "Wheel", WHEELS, "Motion")
 choice("press", "Pressure", PRESS, "Bright")
+ref("mecho")
 
 # ---- touch only -----------------------------------------------------------------------------------------------------
 page("TOUCH")
@@ -232,6 +243,11 @@ add("bank", "Frame Bank", 0, 0, 1000000, "", "int")
 for layer in ("pad", "bass", "air", "place", "shim"):
     add("g" + layer, "Glow " + layer.capitalize(), 0, 0, 2, "", "int")
 
+slots = []
+# ---- appended after the first release: only ever add below this line ------------------------------------------------------
+LIVE_END = len(params)
+choice("more", "More Melody", MORE)                         # 0.2.0
+
 ID = {p[0]: i for i, p in enumerate(params)}
 assert len(ID) == len(params), "duplicate id"
 assert len({p[1] for p in params}) == len(params), "duplicate name: %s" % [p[1] for p in params if [q[1] for q in params].count(p[1]) > 1]
@@ -252,7 +268,7 @@ def generate():
     p.setdefault("sdk-version", "1.2")
     p.setdefault("format", "vst2")
     pj.write_text(json.dumps(p, indent=2) + "\n", encoding="utf-8")
-    consts = dict(kTouch0="k" + params[TOUCH0][0], kLive0="k" + params[LIVE0][0], kShuffled=5)
+    consts = dict(kTouch0="k" + params[TOUCH0][0], kLive0="k" + params[LIVE0][0], kLiveEnd="k" + params[LIVE_END - 1][0] + " + 1", kShuffled=5)
     src = ["// Written by tools/panel.py: do not edit. The order and the ids are permanent.", "#pragma once",
            '#include "mpc_plugin.h"', "namespace sz {",
            "enum Param { " + ", ".join("k" + a[0] for a in params) + ", Count };",
@@ -271,7 +287,7 @@ def generate():
     src += ["    default: return {};", "    }", "}", "}"]
     (root / "src/sz_params.h").write_text("\n".join(src) + "\n", encoding="utf-8")
     print("panel: %d parameters (%d sound, %d touch, %d display), %d tabs"
-          % (len(params), TOUCH0, LIVE0 - TOUCH0, len(params) - LIVE0, len(TABS)))
+          % (len(params), TOUCH0 + len(params) - LIVE_END, LIVE0 - TOUCH0, LIVE_END - LIVE0, len(TABS)))
 
 
 if __name__ == "__main__":

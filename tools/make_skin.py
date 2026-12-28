@@ -46,8 +46,8 @@ VALUE_SIZE = 28
 # what the previews show in the places the plugin fills in while it plays: real values, written by build/probe show
 show_file = here.parent / "build/show.json"
 LIVE = {int(k): v for k, v in json.loads(show_file.read_text(encoding="utf-8")).items()} if show_file.exists() else {}
-SHOW = {i: v[0] for i, v in LIVE.items() if i >= panel.LIVE0}
-TEXT = {i: v[1] for i, v in LIVE.items() if i >= panel.LIVE0}
+SHOW = {i: v[0] for i, v in LIVE.items() if panel.LIVE0 <= i < panel.LIVE_END}
+TEXT = {i: v[1] for i, v in LIVE.items() if panel.LIVE0 <= i < panel.LIVE_END}
 
 
 def handle(i): return "Parameter %d" % i
@@ -299,7 +299,7 @@ for a in range(len(touch)):
             sys.exit("touch areas overlap on page %d: %s / %s" % (ta + 1, na, nb))
 
 placed = {n for _, n, *_ in touch}
-missing = [p[1] for i, p in enumerate(panel.params[:panel.LIVE0]) if p[1] not in placed and p[0] != "jump"]
+missing = [p[1] for i, p in enumerate(panel.params) if not panel.LIVE0 <= i < panel.LIVE_END and p[1] not in placed and p[0] != "jump"]
 assert not missing, "not on any page: %s" % missing
 assert len(tabs) == len(panel.TABS)
 

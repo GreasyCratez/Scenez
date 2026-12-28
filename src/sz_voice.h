@@ -89,6 +89,12 @@ struct Sound {
     float attack;                          // multiplies the Attack knob
     int vowel;                             // -1 none, else a mouth: 0 oo, 1 oh, 2 ah, 3 eh
     float vib, noise, gain;
+    // for More Melody (sz_more.h); all 0 in the sounds above, which then take none of these paths
+    float drop = 0, dropT = 0.03f;                         // the pitch starts this many semitones high and falls in dropT seconds
+    float knock = 0, knockHz = 2000, knockT = 0.01f;       // a burst of noise at the attack
+    float fall = 0, fallT = 0.1f;                          // the filter starts this many octaves further open
+    float shift = 0, tremHz = 0, trem = 0;
+    bool quick = false;                                    // a decay shorter than 0.2 s needs an envelope that keeps up
 };
 
 constexpr int kPadSounds = 12, kBassSounds = 12, kMelodySounds = 6;
@@ -151,6 +157,7 @@ struct SVoice {
     float vel = 1, env = 0, t = 0, pan = 0, glide = 0, glideK = 1;
     float modDepth = 0, lfo = 0, vib = 0, lp1L = 0, lp2L = 0, lp1R = 0, lp2R = 0, lastL = 0, lastR = 0;
     uint32_t ph[4] = {}, php = 0, phm = 0;
+    float hit = 0, kz1 = 0, kz2 = 0, trem = 0;
     Sound sd{};
 };
 
@@ -205,7 +212,7 @@ public:
         }
         *x = SVoice{};
         x->on = true; x->note = note; x->id = id; x->vel = vel; x->pan = clampf(pan, -1, 1); x->sd = sd; x->delay = delay;
-        x->modDepth = sd.index;
+        x->modDepth = sd.index; x->hit = sd.knock;
         x->glide = glideFrom; x->glideK = glideSecs > 0 ? std::exp(-float(TICK) / (glideSecs * 0.3f * fs)) : 0.0f;
         for (int j = 0; j < 4; j++) x->ph[j] = sd.wave == W_SINE && sd.decay > 0 ? 0u : rng.next();
         x->php = rng.next(); x->lfo = rng.uni(); x->vib = rng.uni();
@@ -233,14 +240,14 @@ public:
                 float target = 1.0f;
                 if (sd.decay > 0 && x.t > att) target = sd.sustain + (1.0f - sd.sustain) * std::exp(-(x.t - att) * 4.0f / sd.decay);
                 if (x.t <= att) { const float k = x.t / att; x.env = std::max(x.env, k * k * (3.0f - 2.0f * k)); }
-                else x.env += (target - x.env) * std::min(1.0f, dt * 20.0f);
+                else x.env += (target - x.env) * std::min(1.0f, dt * (sd.quick ? 400.0f : 20.0f));
             }
             x.glide *= x.glideK; if (std::fabs(x.glide) < 0.003f) x.glide = 0;
             x.lfo += 0.23f * dt; x.lfo -= std::floor(x.lfo); x.vib += (4.9f + 0.6f * x.pan) * dt; x.vib -= std::floor(x.vib);
             const float late = sat((x.t - 0.4f) * 0.8f);
             const float st = bend + x.glide + (vibrato * 0.35f + sd.vib * 0.16f * late) * std::sin(kTau * x.vib)
                              + s.drift * 0.22f * std::sin(kTau * (x.lfo + drift_));
-            const float hz = midiHz(float(x.note) + st), k32 = 4294967296.0f / fs;
+            const float hz = midiHz(float(x.note) + (sd.drop > 0 || sd.shift != 0 ? st + sd.shift + sd.drop * std::exp(-x.t / sd.dropT) : st)), k32 = 4294967296.0f / fs;
             const int uni = sd.uni;
             uint32_t inc[4];
             const float* tab = w.get(sd.wave, hz);
@@ -253,10 +260,10 @@ public:
             const float* tabP = w.get(sd.wave, hz * 2.0f);
             if (sd.index > 0 && sd.idecay > 0) x.modDepth = sd.index * (0.25f + 0.75f * std::exp(-x.t * 3.0f / sd.idecay)) * (0.6f + 0.4f * x.vel);
             const float fm = hz * sd.ratio < 0.3f * fs ? x.modDepth * 4294967296.0f * clampf(880.0f / std::max(880.0f, hz), 0.2f, 1.0f) : 0.0f;
-            const float cut = std::min(0.42f * fs, hz * std::exp2(sd.open * (0.55f + 0.45f * x.vel) * (0.6f + 0.4f * x.env)));
+            const float cut = std::min(0.42f * fs, hz * std::exp2(sd.open * (0.55f + 0.45f * x.vel) * (0.6f + 0.4f * x.env) + (sd.fall > 0 ? sd.fall * std::exp(-x.t / sd.fallT) : 0.0f)));
             const float g = 1.0f - std::exp(-kTau * cut / fs);
             const float lev = 0.20f * sd.gain * x.vel * std::pow(220.0f / std::max(110.0f, hz), 0.18f) / std::sqrt(float(uni) * 0.6f + 0.4f);
-            float a[TICK] = {}, b[TICK] = {};
+            float a[TICK] = {}, b[TICK] = {}, crack[TICK] = {};
             for (int i = 0; i < n; i++) {
                 uint32_t mod = 0;
                 if (fm > 0) { mod = uint32_t(int32_t(Waves::sine(w, x.phm) * fm * 0.5f)); x.phm += incM; }
@@ -268,19 +275,32 @@ public:
                 if (sd.oct > 0) { const float o = Waves::read(tabP, x.php) * sd.oct; x.php += incP; a[i] += o; b[i] += o; }
                 if (sd.noise > 0) { const float o = rng.bi() * sd.noise * 6.0f; a[i] += o; b[i] += o; }
             }
+            if (x.hit > 1e-4f) {                                          // past the voice filter's reach: a band of its own
+                const float kg = std::tan(3.14159265f * clampf(sd.knockHz / fs, 0.0005f, 0.42f)), ka = 1.0f / (1.0f + kg * (kg + 0.8f)), kd = std::exp(-1.0f / (sd.knockT * fs));
+                const float loud = (0.3f + 0.7f * x.vel);
+                for (int i = 0; i < n; i++) {
+                    const float v1 = ka * (x.kz1 + kg * (rng.bi() - x.kz2)), v2 = x.kz2 + kg * v1;
+                    x.kz1 = 2 * v1 - x.kz1; x.kz2 = 2 * v2 - x.kz2;
+                    crack[i] = v1 * x.hit * loud; x.hit *= kd;
+                }
+            }
             float* dl = sd.vowel >= 0 ? ml : l; float* dr = sd.vowel >= 0 ? mr : r;
             if (sd.vowel >= 0) vowel = sd.vowel;
             const float pl = mono ? 1.0f : 1.0f - 0.55f * std::max(0.0f, x.pan), pr = mono ? 1.0f : 1.0f + 0.55f * std::min(0.0f, x.pan);
             float e = e0; const float de = (x.env - e0) / float(n);
+            float wobble = 0;
+            if (sd.trem > 0) { x.trem += sd.tremHz * dt; x.trem -= std::floor(x.trem); wobble = 0.5f - 0.5f * std::cos(kTau * x.trem); }
             for (int i = 0; i < n; i++) {
                 e += de;
                 if (mono) a[i] = b[i] = 0.5f * (a[i] + b[i]);
                 x.lp1L += g * (a[i] - x.lp1L); x.lp2L += g * (x.lp1L - x.lp2L);
                 x.lp1R += g * (b[i] - x.lp1R); x.lp2R += g * (x.lp1R - x.lp2R);
                 x.lastL = x.lp2L * e * lev * pl; x.lastR = x.lp2R * e * lev * pr;
+                if (crack[i] != 0.0f) { x.lastL += crack[i] * lev * pl; x.lastR += crack[i] * lev * pr; }
+                if (sd.trem > 0) { const float q = 1.0f - sd.trem * wobble; x.lastL *= q; x.lastR *= q; }
                 dl[i] += x.lastL; dr[i] += x.lastR;
             }
-            if ((x.released && x.env < 2e-4f) || (sd.decay > 0 && sd.sustain <= 0.001f && x.t > att + sd.decay && x.env < 1e-3f)) { x.on = false; }
+            if ((x.released && x.env < 2e-4f) || (sd.decay > 0 && sd.sustain <= 0.001f && x.t > att + sd.decay && x.env < 1e-3f && x.hit < 1e-3f)) { x.on = false; }
         }
         if (vowel >= 0) lastVowel_ = vowel;
         if (lastVowel_ >= 0) { mouth_[0].set(lastVowel_, fs); mouth_[0].render(ml, mr, l, r, n); }

@@ -47,7 +47,7 @@ NAMES = {"psound": "PAD", "bsound": "BASS", "asound": "AIR", "rsound": "PLACE", 
          "atone": "AIR", "rtone": "PLACE", "pmove": "PAD", "bmove": "BASS", "amove": "AIR", "rmove": "PLACE",
          "pspeed": "PAD", "bspeed": "BASS", "aspeed": "AIR", "rspeed": "PLACE", "psweep": "PAD", "bsweep": "BASS",
          "asweep": "AIR", "rsweep": "PLACE", "glide": "VOICE GLIDE", "moct": "OCTAVE", "velsense": "VELOCITY",
-         "bend": "BEND", "lowkeys": "LOW KEYS", "etime": "TIME", "repeats": "REPEATS", "space": "HALL", "bway": "WAY",
+         "bend": "BEND", "more": "MORE SOUNDS", "mecho": "MELODY ECHO", "lowkeys": "LOW KEYS", "etime": "TIME", "repeats": "REPEATS", "space": "HALL", "bway": "WAY",
          "boct": "OCTAVE", "bglide": "GLIDE", "brhythm": "RHYTHM"}
 
 
